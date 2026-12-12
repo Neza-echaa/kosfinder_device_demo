@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../cloud_config.dart';
 import '../services/device_location_service.dart';
@@ -117,32 +118,69 @@ class _DeviceDemoPageState extends State<DeviceDemoPage> {
     });
     await _saveDraft(showMessage: false);
   }
+Future<bool> _ensureCameraPermission() async {
+  final status = await Permission.camera.request();
 
-  Future<void> _choosePhoto(ImageSource source) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final picked = await _picker.pickImage(
-        source: source,
-        maxWidth: 1600,
-        imageQuality: 80,
-      );
-      if (picked == null) {
-        _notice('Pemilihan foto dibatalkan; draft tidak berubah.');
-        return;
-      }
-      await _acceptPhoto(picked);
-      _notice('Foto disalin ke penyimpanan permanen aplikasi.');
-    } on PlatformException catch (error) {
-      _notice('Kamera/galeri tidak tersedia (${error.code}). Cek izin perangkat.');
-    } on FormatException catch (error) {
-      _notice(error.message);
-    } catch (error) {
-      _notice('Gagal memilih foto: $error');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  if (status.isGranted) {
+    return true;
   }
+
+  if (status.isPermanentlyDenied) {
+    _notice(
+      'Izin kamera ditolak permanen. '
+      'Aktifkan izin kamera melalui Pengaturan aplikasi.',
+    );
+    await openAppSettings();
+    return false;
+  }
+
+  if (status.isRestricted) {
+    _notice('Izin kamera dibatasi oleh perangkat.');
+    return false;
+  }
+
+  _notice('Izin kamera ditolak. Kamera tidak dapat dibuka.');
+  return false;
+}
+  Future<void> _choosePhoto(ImageSource source) async {
+  if (_busy) return;
+
+  // Kamera harus mendapatkan izin terlebih dahulu.
+  if (source == ImageSource.camera) {
+    final allowed = await _ensureCameraPermission();
+
+    if (!allowed || !mounted) return;
+  }
+
+  setState(() => _busy = true);
+
+  try {
+    final picked = await _picker.pickImage(
+      source: source,
+      maxWidth: 1600,
+      imageQuality: 80,
+    );
+
+    if (picked == null) {
+      _notice('Pemilihan foto dibatalkan; draft tidak berubah.');
+      return;
+    }
+
+    await _acceptPhoto(picked);
+    _notice('Foto disalin ke penyimpanan permanen aplikasi.');
+  } on PlatformException catch (error) {
+    _notice(
+      'Kamera/galeri tidak tersedia (${error.code}). '
+      'Cek izin perangkat.',
+    );
+  } on FormatException catch (error) {
+    _notice(error.message);
+  } catch (error) {
+    _notice('Gagal memilih foto: $error');
+  } finally {
+    if (mounted) setState(() => _busy = false);
+  }
+}
 
   Future<void> _getLocation() async {
     if (_busy) return;
