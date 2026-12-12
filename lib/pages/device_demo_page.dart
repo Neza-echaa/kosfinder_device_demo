@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../cloud_config.dart';
 import '../services/device_location_service.dart';
@@ -33,8 +35,10 @@ class _DeviceDemoPageState extends State<DeviceDemoPage> {
   String? _publicUrl;
   double? _latitude;
   double? _longitude;
+  LatLng? _selectedLocation;
   LocationFailureType? _locationError;
   bool _busy = false;
+  
 
   @override
   void initState() {
@@ -68,6 +72,10 @@ class _DeviceDemoPageState extends State<DeviceDemoPage> {
         final lng = draft['longitude'];
         _latitude = lat is num ? lat.toDouble() : null;
         _longitude = lng is num ? lng.toDouble() : null;
+
+        if (_latitude != null && _longitude != null) {
+          _selectedLocation = LatLng(_latitude!, _longitude!);
+        }
       });
       await _recoverInterruptedPicker();
     } catch (error) {
@@ -146,9 +154,10 @@ class _DeviceDemoPageState extends State<DeviceDemoPage> {
       final position = await _location.getPosition();
       if (!mounted) return;
       setState(() {
-        _latitude = position.latitude;
-        _longitude = position.longitude;
-      });
+  _latitude = position.latitude;
+  _longitude = position.longitude;
+  _selectedLocation = LatLng(position.latitude, position.longitude);
+});
       await _saveDraft(showMessage: false);
       _notice('Koordinat berhasil diambil dan tersimpan dalam draft.');
     } on LocationFailure catch (error) {
@@ -195,6 +204,25 @@ class _DeviceDemoPageState extends State<DeviceDemoPage> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+Future<void> _confirmLocation() async {
+  if (_selectedLocation == null) return;
+
+  setState(() {
+    _latitude = _selectedLocation!.latitude;
+    _longitude = _selectedLocation!.longitude;
+  });
+
+  try {
+    await _saveDraft(showMessage: false);
+
+    if (!mounted) return;
+
+    _notice('Lokasi berhasil dikonfirmasi dan tersimpan.');
+  } catch (error) {
+    _notice('Gagal menyimpan konfirmasi lokasi: $error');
+  }
+}
 
   @override
   Widget build(BuildContext context) {
@@ -265,6 +293,60 @@ class _DeviceDemoPageState extends State<DeviceDemoPage> {
                 : 'Lat: ${_latitude!.toStringAsFixed(6)}, '
                     'Lng: ${_longitude!.toStringAsFixed(6)}',
           ),
+                    const SizedBox(height: 10),
+
+          if (_latitude != null && _longitude != null) ...[
+            SizedBox(
+              height: 260,
+              child: FlutterMap(
+                options: MapOptions(
+                  initialCenter: _selectedLocation ?? LatLng(_latitude!, _longitude!),
+                  initialZoom: 16,
+                  onTap: (tapPosition, point) {
+                    setState(() {
+                      _selectedLocation = point;
+                    });
+                  },
+                ),
+                children: [
+                  TileLayer(
+                    urlTemplate:
+                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName:
+                        'com.example.kosfinder_device_demo',
+                  ),
+                  MarkerLayer(
+                    markers: [
+                      Marker(
+                        point: _selectedLocation ?? LatLng(_latitude!, _longitude!),
+                        width: 50,
+                        height: 50,
+                        child: const Icon(
+                          Icons.location_pin,
+                          color: Colors.red,
+                          size: 45,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ), 
+            ),
+            Text(
+  'Lokasi pilihan: '
+  '${(_selectedLocation ?? LatLng(_latitude!, _longitude!)).latitude.toStringAsFixed(6)}, '
+  '${(_selectedLocation ?? LatLng(_latitude!, _longitude!)).longitude.toStringAsFixed(6)}',
+),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _busy ? null : _confirmLocation,
+                icon: const Icon(Icons.check),
+                label: const Text('Konfirmasi Lokasi'),
+              ),
+            ),
+          ],
           if (_locationError == LocationFailureType.serviceDisabled)
             TextButton(
               onPressed: () => Geolocator.openLocationSettings(),
